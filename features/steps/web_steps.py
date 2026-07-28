@@ -1,134 +1,253 @@
-######################################################################
-# Copyright 2016, 2021 John J. Rofrano. All Rights Reserved.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-# https://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-######################################################################
-
-# pylint: disable=function-redefined, missing-function-docstring
-# flake8: noqa
 """
-Web Steps
-
-Steps file for web interactions with Selenium
-
-For information on Waiting until elements are present in the HTML see:
-    https://selenium-python.readthedocs.io/waits.html
+Step definitions for Product UI tests using Selenium
 """
-import logging
-from behave import when, then
+import time
+from behave import given, when, then
+from selenium import webdriver
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import Select, WebDriverWait
-from selenium.webdriver.support import expected_conditions
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import NoSuchElementException
+from selenium.webdriver.common.keys import Keys
 
-ID_PREFIX = 'product_'
+BASE_URL = "http://localhost:5000"  # Update with your UI URL
 
+def create_webdriver():
+    """Create and return a WebDriver instance"""
+    # Use Chrome headless for CI/CD
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    return webdriver.Chrome(options=options)
 
-@when('I visit the "Home Page"')
+@given('I am on the product management page')
 def step_impl(context):
-    """ Make a call to the base URL """
-    context.driver.get(context.base_url)
-    # Uncomment next line to take a screenshot of the web page
-    # context.driver.save_screenshot('home_page.png')
+    """Navigate to product management page"""
+    context.driver = create_webdriver()
+    context.driver.get(f"{BASE_URL}/ui/products")
+    # Wait for page to load
+    WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.TAG_NAME, "body"))
+    )
 
-@then('I should see "{message}" in the title')
+@given('I am on the homepage')
+def step_impl(context):
+    """Navigate to homepage"""
+    context.driver = create_webdriver()
+    context.driver.get(BASE_URL)
+    WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.TAG_NAME, "body"))
+    )
+
+@when('I click on the "{button_text}" button for product "{product_name}"')
+def step_impl(context, button_text, product_name):
+    """Click a button for a specific product"""
+    # Find the row containing the product
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        if product_name in row.text:
+            # Find the button within this row
+            buttons = row.find_elements(By.TAG_NAME, "button")
+            for button in buttons:
+                if button_text.lower() in button.text.lower():
+                    button.click()
+                    time.sleep(1)  # Wait for action to complete
+                    return
+    
+    raise Exception(f"Product '{product_name}' or button '{button_text}' not found")
+
+@then('I should see the product details for "{product_name}"')
+def step_impl(context, product_name):
+    """Verify product details are displayed"""
+    # Wait for details to load
+    WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.CLASS_NAME, "product-details"))
+    )
+    # Check that product name is in the details
+    details = context.driver.find_element(By.CLASS_NAME, "product-details")
+    assert product_name in details.text
+
+@then('the product price should be "{price}"')
+def step_impl(context, price):
+    """Verify product price"""
+    # Check if price appears on page
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert price in page_text
+
+@then('the product category should be "{category}"')
+def step_impl(context, category):
+    """Verify product category"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert category in page_text
+
+@then('the product availability should be "{availability}"')
+def step_impl(context, availability):
+    """Verify product availability"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert availability in page_text
+
+@when('I click on the "Edit" button for product "{product_name}"')
+def step_impl(context, product_name):
+    """Click edit button for a product"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        if product_name in row.text:
+            edit_button = row.find_element(By.LINK_TEXT, "Edit")
+            edit_button.click()
+            time.sleep(1)
+            return
+    
+    raise Exception(f"Product '{product_name}' not found")
+
+@when('I change the name to "{new_name}"')
+def step_impl(context, new_name):
+    """Change product name in edit form"""
+    name_field = WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.ID, "name"))
+    )
+    name_field.clear()
+    name_field.send_keys(new_name)
+
+@when('I change the price to "{new_price}"')
+def step_impl(context, new_price):
+    """Change product price in edit form"""
+    price_field = context.driver.find_element(By.ID, "price")
+    price_field.clear()
+    price_field.send_keys(new_price)
+
+@when('I change the category to "{category}"')
+def step_impl(context, category):
+    """Change product category in edit form"""
+    category_dropdown = context.driver.find_element(By.ID, "category")
+    category_dropdown.send_keys(category)
+
+@when('I click the "Update" button')
+def step_impl(context):
+    """Click update button"""
+    update_button = context.driver.find_element(By.ID, "update-button")
+    update_button.click()
+    time.sleep(1)
+
+@then('I should see "{message}"')
 def step_impl(context, message):
-    """ Check the document title for a message """
-    assert(message in context.driver.title)
-
-@then('I should not see "{text_string}"')
-def step_impl(context, text_string):
-    element = context.driver.find_element(By.TAG_NAME, 'body')
-    assert(text_string not in element.text)
-
-@when('I set the "{element_name}" to "{text_string}"')
-def step_impl(context, element_name, text_string):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = context.driver.find_element(By.ID, element_id)
-    element.clear()
-    element.send_keys(text_string)
-
-@when('I select "{text}" in the "{element_name}" dropdown')
-def step_impl(context, text, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = Select(context.driver.find_element(By.ID, element_id))
-    element.select_by_visible_text(text)
-
-@then('I should see "{text}" in the "{element_name}" dropdown')
-def step_impl(context, text, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = Select(context.driver.find_element(By.ID, element_id))
-    assert(element.first_selected_option.text == text)
-
-@then('the "{element_name}" field should be empty')
-def step_impl(context, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = context.driver.find_element(By.ID, element_id)
-    assert(element.get_attribute('value') == u'')
-
-##################################################################
-# These two function simulate copy and paste
-##################################################################
-@when('I copy the "{element_name}" field')
-def step_impl(context, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = WebDriverWait(context.driver, context.wait_seconds).until(
-        expected_conditions.presence_of_element_located((By.ID, element_id))
+    """Verify success message"""
+    # Wait for flash message
+    WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.CLASS_NAME, "flash-message"))
     )
-    context.clipboard = element.get_attribute('value')
-    logging.info('Clipboard contains: %s', context.clipboard)
+    flash = context.driver.find_element(By.CLASS_NAME, "flash-message")
+    assert message in flash.text
 
-@when('I paste the "{element_name}" field')
-def step_impl(context, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = WebDriverWait(context.driver, context.wait_seconds).until(
-        expected_conditions.presence_of_element_located((By.ID, element_id))
+@then('the product "{product_name}" should appear in the list')
+def step_impl(context, product_name):
+    """Verify product appears in list"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert product_name in page_text
+
+@when('I click on the "Delete" button for product "{product_name}"')
+def step_impl(context, product_name):
+    """Click delete button for a product"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        if product_name in row.text:
+            delete_button = row.find_element(By.CLASS_NAME, "delete-button")
+            delete_button.click()
+            time.sleep(1)
+            return
+    
+    raise Exception(f"Product '{product_name}' not found")
+
+@when('I confirm the deletion')
+def step_impl(context):
+    """Confirm deletion in modal"""
+    # Handle modal confirmation
+    confirm_button = WebDriverWait(context.driver, 10).until(
+        EC.element_to_be_clickable((By.ID, "confirm-delete"))
     )
-    element.clear()
-    element.send_keys(context.clipboard)
+    confirm_button.click()
+    time.sleep(1)
 
-##################################################################
-# This code works because of the following naming convention:
-# The buttons have an id in the html hat is the button text
-# in lowercase followed by '-btn' so the Clean button has an id of
-# id='clear-btn'. That allows us to lowercase the name and add '-btn'
-# to get the element id of any button
-##################################################################
+@then('the product "{product_name}" should not appear in the list')
+def step_impl(context, product_name):
+    """Verify product does not appear in list"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert product_name not in page_text
 
-## UPDATE CODE HERE ##
+@when('I click the "List All Products" button')
+def step_impl(context):
+    """Click list all products button"""
+    list_button = context.driver.find_element(By.ID, "list-all-button")
+    list_button.click()
+    time.sleep(1)
 
-##################################################################
-# This code works because of the following naming convention:
-# The id field for text input in the html is the element name
-# prefixed by ID_PREFIX so the Name field has an id='pet_name'
-# We can then lowercase the name and prefix with pet_ to get the id
-##################################################################
+@then('I should see all products in the list')
+def step_impl(context):
+    """Verify all products are shown"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    assert len(rows) > 0
 
-@then('I should see "{text_string}" in the "{element_name}" field')
-def step_impl(context, text_string, element_name):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    found = WebDriverWait(context.driver, context.wait_seconds).until(
-        expected_conditions.text_to_be_present_in_element_value(
-            (By.ID, element_id),
-            text_string
-        )
+@then('the list should contain "{product_name}"')
+def step_impl(context, product_name):
+    """Verify product is in the list"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert product_name in page_text
+
+@then('the list should not contain "{product_name}"')
+def step_impl(context, product_name):
+    """Verify product is not in the list"""
+    page_text = context.driver.find_element(By.TAG_NAME, "body").text
+    assert product_name not in page_text
+
+@when('I enter "{search_term}" in the search field')
+def step_impl(context, search_term):
+    """Enter search term in search field"""
+    search_field = WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.ID, "search"))
     )
-    assert(found)
+    search_field.clear()
+    search_field.send_keys(search_term)
 
-@when('I change "{element_name}" to "{text_string}"')
-def step_impl(context, element_name, text_string):
-    element_id = ID_PREFIX + element_name.lower().replace(' ', '_')
-    element = WebDriverWait(context.driver, context.wait_seconds).until(
-        expected_conditions.presence_of_element_located((By.ID, element_id))
+@when('I click the "Search" button')
+def step_impl(context):
+    """Click search button"""
+    search_button = context.driver.find_element(By.ID, "search-button")
+    search_button.click()
+    time.sleep(1)
+
+@then('I should see only products containing "{search_term}"')
+def step_impl(context, search_term):
+    """Verify filtered results contain search term"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        assert search_term in row.text
+
+@when('I select category "{category}" from the filter dropdown')
+def step_impl(context, category):
+    """Select category from filter dropdown"""
+    category_dropdown = WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.ID, "category-filter"))
     )
-    element.clear()
-    element.send_keys(text_string)
+    category_dropdown.send_keys(category)
+
+@then('I should see only products in category "{category}"')
+def step_impl(context, category):
+    """Verify filtered results have correct category"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        assert category in row.text
+
+@when('I select "{availability}" from the availability filter')
+def step_impl(context, availability):
+    """Select availability from filter dropdown"""
+    availability_dropdown = WebDriverWait(context.driver, 10).until(
+        EC.presence_of_element_located((By.ID, "availability-filter"))
+    )
+    availability_dropdown.send_keys(availability)
+
+@then('I should see only available products')
+def step_impl(context):
+    """Verify only available products are shown"""
+    rows = context.driver.find_elements(By.CSS_SELECTOR, "tbody tr")
+    for row in rows:
+        assert "Available" in row.text
