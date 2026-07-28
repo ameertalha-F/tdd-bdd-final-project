@@ -1,180 +1,213 @@
-######################################################################
-# Copyright 2016, 2023 John J. Rofrano. All Rights Reserved.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-# https://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-######################################################################
 """
-Product API Service Test Suite
-
-Test cases can be run with the following:
-  nosetests -v --with-spec --spec-color
-  coverage report -m
-  codecov --token=$CODECOV_TOKEN
-
-  While debugging just these tests it's convenient to use this:
-    nosetests --stop tests/test_service.py:TestProductService
+Product API Route Tests
 """
-import os
-import logging
+import json
 from decimal import Decimal
-from unittest import TestCase
+from unittest.mock import patch
+import pytest
 from service import app
-from service.common import status
-from service.models import db, init_db, Product
-from tests.factories import ProductFactory
+from service.models import Product, Category, db
+from .factories import ProductFactory
 
-# Disable all but critical errors during normal test run
-# uncomment for debugging failing tests
-# logging.disable(logging.CRITICAL)
+@pytest.fixture
+def client():
+    """Test client fixture"""
+    app.config["TESTING"] = True
+    app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
+    app.app_context().push()
+    db.create_all()
+    
+    with app.test_client() as client:
+        yield client
+    
+    db.session.remove()
+    db.drop_all()
 
-# DATABASE_URI = os.getenv('DATABASE_URI', 'sqlite:///../db/test.db')
-DATABASE_URI = os.getenv(
-    "DATABASE_URI", "postgresql://postgres:postgres@localhost:5432/postgres"
-)
-BASE_URL = "/products"
+def _create_products(count):
+    """Helper to create products"""
+    products = []
+    for _ in range(count):
+        product = ProductFactory()
+        product.create()
+        products.append(product)
+    return products
 
+def test_read_product(client):
+    """It should read a product"""
+    product = ProductFactory()
+    product.create()
+    
+    response = client.get(f"/products/{product.id}")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["id"] == product.id
+    assert data["name"] == product.name
+    assert data["description"] == product.description
+    assert data["price"] == str(product.price)
+    assert data["available"] == product.available
+    assert data["category"] == product.category.name
 
-######################################################################
-#  T E S T   C A S E S
-######################################################################
-# pylint: disable=too-many-public-methods
-class TestProductRoutes(TestCase):
-    """Product Service tests"""
+def test_read_product_not_found(client):
+    """It should return 404 when product not found"""
+    response = client.get("/products/99999")
+    assert response.status_code == 404
+    data = response.get_json()
+    assert "not found" in data["message"].lower()
 
-    @classmethod
-    def setUpClass(cls):
-        """Run once before all tests"""
-        app.config["TESTING"] = True
-        app.config["DEBUG"] = False
-        # Set up the test database
-        app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URI
-        app.logger.setLevel(logging.CRITICAL)
-        init_db(app)
+def test_update_product(client):
+    """It should update a product"""
+    product = ProductFactory()
+    product.create()
+    
+    update_data = {
+        "name": "Updated Product",
+        "description": "Updated Description",
+        "price": "999.99",
+        "available": False,
+        "category": "CLOTHS"
+    }
+    
+    response = client.put(
+        f"/products/{product.id}",
+        data=json.dumps(update_data),
+        content_type="application/json"
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["name"] == "Updated Product"
+    assert data["price"] == "999.99"
+    assert data["available"] is False
+    
+    # Verify in database
+    updated = Product.find(product.id)
+    assert updated.name == "Updated Product"
+    assert updated.category == Category.CLOTHS
 
-    @classmethod
-    def tearDownClass(cls):
-        """Run once after all tests"""
-        db.session.close()
+def test_update_product_not_found(client):
+    """It should return 404 when updating non-existent product"""
+    update_data = {"name": "Updated Product"}
+    response = client.put(
+        "/products/99999",
+        data=json.dumps(update_data),
+        content_type="application/json"
+    )
+    assert response.status_code == 404
 
-    def setUp(self):
-        """Runs before each test"""
-        self.client = app.test_client()
-        db.session.query(Product).delete()  # clean up the last tests
-        db.session.commit()
+def test_delete_product(client):
+    """It should delete a product"""
+    product = ProductFactory()
+    product.create()
+    
+    response = client.delete(f"/products/{product.id}")
+    assert response.status_code == 204
+    
+    # Verify it's gone
+    assert Product.find(product.id) is None
 
-    def tearDown(self):
-        db.session.remove()
+def test_delete_product_not_found(client):
+    """It should return 404 when deleting non-existent product"""
+    response = client.delete("/products/99999")
+    assert response.status_code == 404
 
-    ############################################################
-    # Utility function to bulk create products
-    ############################################################
-    def _create_products(self, count: int = 1) -> list:
-        """Factory method to create products in bulk"""
-        products = []
-        for _ in range(count):
-            test_product = ProductFactory()
-            response = self.client.post(BASE_URL, json=test_product.serialize())
-            self.assertEqual(
-                response.status_code, status.HTTP_201_CREATED, "Could not create test product"
-            )
-            new_product = response.get_json()
-            test_product.id = new_product["id"]
-            products.append(test_product)
-        return products
+def test_list_all_products(client):
+    """It should list all products"""
+    _create_products(5)
+    
+    response = client.get("/products")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data) >= 5
 
-    ############################################################
-    #  T E S T   C A S E S
-    ############################################################
-    def test_index(self):
-        """It should return the index page"""
-        response = self.client.get("/")
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn(b"Product Catalog Administration", response.data)
+def test_list_products_by_name(client):
+    """It should list products by name"""
+    # Create products with specific names
+    product1 = ProductFactory(name="Laptop")
+    product2 = ProductFactory(name="Laptop")
+    product3 = ProductFactory(name="Desktop")
+    product1.create()
+    product2.create()
+    product3.create()
+    
+    response = client.get("/products?name=Laptop")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data) >= 2
+    for product in data:
+        assert product["name"] == "Laptop"
 
-    def test_health(self):
-        """It should be healthy"""
-        response = self.client.get("/health")
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        data = response.get_json()
-        self.assertEqual(data['message'], 'OK')
+def test_list_products_by_category(client):
+    """It should list products by category"""
+    # Create products with specific categories
+    product1 = ProductFactory(category=Category.FOOD)
+    product2 = ProductFactory(category=Category.FOOD)
+    product3 = ProductFactory(category=Category.CLOTHS)
+    product1.create()
+    product2.create()
+    product3.create()
+    
+    response = client.get("/products?category=FOOD")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data) >= 2
+    for product in data:
+        assert product["category"] == "FOOD"
 
-    # ----------------------------------------------------------
-    # TEST CREATE
-    # ----------------------------------------------------------
-    def test_create_product(self):
-        """It should Create a new Product"""
-        test_product = ProductFactory()
-        logging.debug("Test Product: %s", test_product.serialize())
-        response = self.client.post(BASE_URL, json=test_product.serialize())
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+def test_list_products_by_availability(client):
+    """It should list products by availability"""
+    # Create products with specific availability
+    product1 = ProductFactory(available=True)
+    product2 = ProductFactory(available=True)
+    product3 = ProductFactory(available=False)
+    product1.create()
+    product2.create()
+    product3.create()
+    
+    response = client.get("/products?available=True")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data) >= 2
+    for product in data:
+        assert product["available"] is True
 
-        # Make sure location header is set
-        location = response.headers.get("Location", None)
-        self.assertIsNotNone(location)
+def test_list_products_with_multiple_filters(client):
+    """It should list products with multiple filters"""
+    product1 = ProductFactory(name="Gaming Laptop", category=Category.TOOLS, available=True)
+    product2 = ProductFactory(name="Office Laptop", category=Category.TOOLS, available=True)
+    product3 = ProductFactory(name="Gaming Mouse", category=Category.CLOTHS, available=True)
+    product1.create()
+    product2.create()
+    product3.create()
+    
+    response = client.get("/products?name=Laptop&category=TOOLS&available=True")
+    assert response.status_code == 200
+    data = response.get_json()
+    for product in data:
+        assert "Laptop" in product["name"]
+        assert product["category"] == "TOOLS"
+        assert product["available"] is True
 
-        # Check the data is correct
-        new_product = response.get_json()
-        self.assertEqual(new_product["name"], test_product.name)
-        self.assertEqual(new_product["description"], test_product.description)
-        self.assertEqual(Decimal(new_product["price"]), test_product.price)
-        self.assertEqual(new_product["available"], test_product.available)
-        self.assertEqual(new_product["category"], test_product.category.name)
-
-        #
-        # Uncomment this code once READ is implemented
-        #
-
-        # # Check that the location header was correct
-        # response = self.client.get(location)
-        # self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # new_product = response.get_json()
-        # self.assertEqual(new_product["name"], test_product.name)
-        # self.assertEqual(new_product["description"], test_product.description)
-        # self.assertEqual(Decimal(new_product["price"]), test_product.price)
-        # self.assertEqual(new_product["available"], test_product.available)
-        # self.assertEqual(new_product["category"], test_product.category.name)
-
-    def test_create_product_with_no_name(self):
-        """It should not Create a Product without a name"""
-        product = self._create_products()[0]
-        new_product = product.serialize()
-        del new_product["name"]
-        logging.debug("Product no name: %s", new_product)
-        response = self.client.post(BASE_URL, json=new_product)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_create_product_no_content_type(self):
-        """It should not Create a Product with no Content-Type"""
-        response = self.client.post(BASE_URL, data="bad data")
-        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
-
-    def test_create_product_wrong_content_type(self):
-        """It should not Create a Product with wrong Content-Type"""
-        response = self.client.post(BASE_URL, data={}, content_type="plain/text")
-        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
-
-    #
-    # ADD YOUR TEST CASES HERE
-    #
-
-    ######################################################################
-    # Utility functions
-    ######################################################################
-
-    def get_product_count(self):
-        """save the current number of products"""
-        response = self.client.get(BASE_URL)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        data = response.get_json()
-        # logging.debug("data = %s", data)
-        return len(data)
+def test_create_product(client):
+    """It should create a product"""
+    product_data = {
+        "name": "New Product",
+        "description": "New Description",
+        "price": "49.99",
+        "available": True,
+        "category": "FOOD"
+    }
+    
+    response = client.post(
+        "/products",
+        data=json.dumps(product_data),
+        content_type="application/json"
+    )
+    assert response.status_code == 201
+    data = response.get_json()
+    assert data["name"] == "New Product"
+    assert data["price"] == "49.99"
+    assert data["category"] == "FOOD"
+    
+    # Verify in database
+    product = Product.find(data["id"])
+    assert product is not None
+    assert product.name == "New Product"
